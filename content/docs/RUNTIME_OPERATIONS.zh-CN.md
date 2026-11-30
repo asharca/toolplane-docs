@@ -56,7 +56,7 @@ Docker 构建与运行阶段共用 `python-runtime-base`，确保 Prisma 组装�
 docker build --target sandbox -t toolplane-sandbox:build .
 ```
 
-新镜像在 Node 26 开发基础上加入 Chromium 和中文字体，非 root 运行，`TOOLPLANE_CHROMIUM_PATH=/usr/bin/chromium` 是程序路径而非工具授权。已有模板、历史 `environment.image` digest 和容器不自动更换；旧 Agent 需走显式环境审核/迁移或新建 Agent，不能改写历史 pin。开启 browser 的旧/自定义镜像没有 Chromium 时返回 `BROWSER_CHROMIUM_MISSING`。实际默认内存/PID 下启动、截图与多轮回收仍须部署者验收。
+新镜像在 Node 26 开发基础上加入 Chromium 和中文字体，非 root 运行，`TOOLPLANE_CHROMIUM_PATH=/usr/bin/chromium` 是程序路径而非工具授权。已有模板、历史 `environment.image` digest 和容器不自动更换；旧 Agent 需走显式环境审核/迁移或新建 Agent，不能改写历史 pin。桌面镜像（`sandbox-desktop`）以此为基础；Agent 的浏览器能力由桌面镜像提供，见[桌面与接管](./SANDBOXES.zh-CN.md#桌面与接管)。
 
 ### LSP 独立镜像
 

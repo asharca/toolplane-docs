@@ -114,7 +114,6 @@ Web 会话工具审批接口接受登录态或个人 API token：检查账户有
 | 搜索 | `web_search`、`web_fetch` | 平台受控搜索、读取公开文本网页 |
 | 上下文 | `memory_retain`、`memory_recall`、`memory_forget` | 平台数据库中的 Agent 记忆 |
 | Shell | `eval` | 沙箱内持久 Python/JavaScript 代码单元 |
-| 浏览器 | `browser` | 沙箱内 Chromium 页面操作与截图 |
 | 搜索 | `lsp` | 沙箱内 TypeScript/JavaScript 与 Python 只读代码查询 |
 | Shell | `debug` | 沙箱内启动 Python/Node 调试会话 |
 | 上下文 | `checkpoint`、`rewind`、`context_notes` | 原生会话分支检查点、上下文回退与笔记 |
@@ -142,13 +141,9 @@ Web 会话工具审批接口接受登录态或个人 API token：检查账户有
 
 同一会话每种语言独立保留变量；普通代码异常不清空已赋值状态。空闲 15 分钟、宿主重启、崩溃、reset 或无法中断的超时会丢失变量，结果用 `stateReset/notice` 明示，不能当作恢复成功。同语言重叠调用返回 busy。输出最多 50 KiB，截断有标记；代码的线程、进程和磁盘副作用不回滚，内核不是 bash 之外的安全隔离域。
 
-### browser：沙箱 Chromium，不是用户 Chrome
+### 浏览器
 
-操作包括 `open/click/type/press/screenshot/text/evaluate/close`；type 在光标处插入而非自动清空，evaluate 是页面 JS 而非 Node。截图为 1024×768 viewport JPEG（最多 150 KiB，非全页），工具结果中可预览/放大/下载；文本与 evaluate 结果最多 16,000 字符并标明截断。
-
-每会话一个浏览器，页面和临时 Cookie 在常驻宿主多轮中保留，空闲 5 分钟、close、宿主重载或重启后不恢复 profile。动作总时限 30 秒，取消/超时回收进程。没有用户 Chrome relay、远程 CDP 或真实用户浏览器登录态；截图中的可见秘密无法靠文本脱敏清除，大量截图还可能超过既有活动回放总限额。
-
-需要含 Chromium 的镜像，旧/自定义镜像没有它时返回 `BROWSER_CHROMIUM_MISSING`，不自动安装。`isolated` 是允许出网的独立 bridge，`none` 才是断网；none 下 HTTP(S) open 被拒，file/data/about 仍可用，文件只见沙箱。Chromium 使用容器的安全边界，不额外提供浏览器 OS sandbox。部署见[沙箱默认镜像](./SANDBOXES.zh-CN.md#docker-linux)。
+原来的无头 `browser` 可选工具已下线。旧修订里的 `browser` 仍可读取，但不再加载。需要浏览器时，在 Agent 设置的内置工具或 Work 的**屏幕**面板里打开**浏览器**，Agent 会改用 `desktop_browser`：它操作用户能实时观看、随时接管的那个 Chromium 窗口。详见[桌面与接管](./SANDBOXES.zh-CN.md#桌面与接管)。
 
 ### lsp：五种只读查询
 

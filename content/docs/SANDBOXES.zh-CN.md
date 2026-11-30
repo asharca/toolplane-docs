@@ -50,7 +50,7 @@ Sandbox row
 
 此选择只影响新建 Agent 模板与新建默认沙箱；既有模板、固定修订的 `environment.image` 和已运行容器不改。需要 Chromium 的旧 Agent 应通过已有显式环境/沙箱配置审核流程或新建 Agent 使用新镜像，不能重写历史 pin。CI 镜像发布、digest 获取与部署见[运行时运维](./RUNTIME_OPERATIONS.zh-CN.md#agent-工具镜像部署)。
 
-容器非特权运行，移除 Linux capabilities，带 pids/cpu/memory 限制。`network=isolated` 使用专用 `mcp-sandbox` bridge，**允许互联网出站，不等于禁网**；`none` 才是断网。沙箱内 browser 使用这套实际网络，不经主机代取；平台侧 `web_search/web_fetch` 则有独立授权和受控出网，不随沙箱 none 自动关闭。智能体会话沙箱固定运行在 gVisor 中，见[gVisor 运行时](#gvisor-运行时)；工作区中独立创建的 Docker 沙箱使用 Docker 默认运行时。
+容器非特权运行，移除 Linux capabilities，带 pids/cpu/memory 限制。`network=isolated` 使用专用 `mcp-sandbox` bridge，**允许互联网出站，不等于禁网**；`none` 才是断网。沙箱内的浏览器使用这套实际网络，不经主机代取；平台侧 `web_search/web_fetch` 则有独立授权和受控出网，不随沙箱 none 自动关闭。智能体会话沙箱固定运行在 gVisor 中，见[gVisor 运行时](#gvisor-运行时)；工作区中独立创建的 Docker 沙箱使用 Docker 默认运行时。
 
 #### 可选工具的沙箱前提
 
@@ -58,7 +58,6 @@ Sandbox row
 
 | 工具 | 环境前提与边界 |
 | --- | --- |
-| `browser` | 沙箱内需可执行 Chromium；默认镜像设 `TOOLPLANE_CHROMIUM_PATH=/usr/bin/chromium`，这是可执行路径而非启用开关。旧/自定义镜像缺失时返回 `BROWSER_CHROMIUM_MISSING`，不自动安装，不连接用户 Chrome。none 下拒绝 HTTP(S) open，但允许 file/data/about；截图中的敏感信息不能靠文本脱敏移除 |
 | `eval` | Python 需沙箱已有 `python3`，JavaScript 使用宿主 Node；不下载依赖。内存变量不跨宿主重启/回收恢复，notice 会说明状态重建 |
 | `lsp` | 由应用 Docker daemon 中独立 `lsp-tools` 镜像离线导出依赖，安装到 `/workspace/.toolplane-tools/lsp/<sha256>/`；不改 SDK、不在沙箱 npm/npx，旧沙箱首次授权时按需物化。仅 TS/JS 与 Python 的五种只读查询 |
 | `debug` | Node 使用已有 inspector，Python 还需兼容 `python3`；debugpy 从独立 capture 制品离线校验物化，不在沙箱 pip 安装、不改 SDK。只调试工具自己启动的本回合程序，无远程/PID attach |
@@ -185,11 +184,13 @@ LSP/debug 依赖完整性校验失败须恢复正确制品，不自动覆盖用�
 
 #### 桌面与接管
 
-新建 Pi Agent 时打开 **桌面和浏览器**，它的沙箱改用 `ghcr.io/asharca/toolplane-desktop`
-（ToolPlane Dockerfile 的 `sandbox-desktop` 目标）：Node 26 镜像加上只监听容器回环地址的
-Xvnc（1280×800）、openbox 和 Chromium。只能在创建时选择，已有 Agent 的修订环境不变。CPU
-和内存与其他沙箱一样按后台**沙箱资源**设置分配。自建镜像源时用同一目标构建，并设置
-`TOOLPLANE_DESKTOP_SANDBOX_IMAGE`。
+在新建 Agent、Agent 设置的内置工具，或 Work 的**屏幕**面板里打开**浏览器**，沙箱就改用
+`ghcr.io/asharca/toolplane-desktop`（ToolPlane Dockerfile 的 `sandbox-desktop` 目标）：Node 26
+镜像加上只监听容器回环地址的 Xvnc（1280×800）、openbox 和 Chromium。开关发布一个只更换
+`environment.image` 的新修订，只在默认沙箱镜像和桌面镜像之间切换；自定义镜像不能开启。在 Work
+里切换时，当前会话随即升级到新修订，沙箱按新镜像重启：工作区文件保留，正在运行的进程结束。
+其他已有会话仍固定在原修订，显式升级后才生效。CPU 和内存与其他沙箱一样按后台**沙箱资源**设置
+分配。自建镜像源时用同一目标构建，并设置 `TOOLPLANE_DESKTOP_SANDBOX_IMAGE`。
 
 镜像用标签 `io.toolplane.desktop.rfb-port` 声明 VNC 端口。ToolPlane 通过 `docker exec` 在
 容器内桥接这个端口，不对外发布端口。Work 的 **屏幕** 面板和沙箱详情页复用 Connector 屏幕
@@ -210,8 +211,13 @@ Agent 获得三个工具，截图以图片交给模型，所以要选支持图�
 则 Agent 不会自动重试。等待受本轮截止时间限制，服务重启后不会恢复。没有网页界面的入口（如
 消息渠道）会直接返回不可用，由 Agent 在回复里说明需要用户做什么。
 
-屏幕处于控制模式时，服务端在容器内写入 30 秒租约并每 10 秒续期；租约有效期间，桌面工具返回
-`DISPLAY_USER_CONTROLLED` 失败结果，本轮继续。关闭控制或断开屏幕后移除租约。
+Agent 使用浏览器时，Work 右上角的**浏览器**按钮会出现闪烁圆点，面板顶部显示 **AI 正在操作**，
+画面带强调边框。用户可以随时点 **接管**：屏幕进入控制模式，Agent 下一次操作屏幕时暂停等待，
+面板显示 **你正在操作，AI 已暂停**；点 **交还给 AI** 后 Agent 自动继续，并会先重新截图或读取页面。
+
+控制模式下，服务端在容器内写入 30 秒租约并每 10 秒续期。租约有效期间，桌面工具每秒检查一次并
+等待，不会失败；关闭控制或断开屏幕后租约被移除或在 30 秒内过期，Agent 随即继续。用户持续控制
+超过 10 分钟时，该次操作返回 `DISPLAY_USER_CONTROLLED` 失败结果，由 Agent 在回复里说明剩余步骤。
 
 浏览器配置目录位于本会话 HOME 的 `.config/toolplane-chromium`，登录状态随会话卷保留，只对该
 会话可见；会话沙箱被回收时一并删除。Agent 拥有 shell，能读取其中的 Cookie，也能绕过租约直接
