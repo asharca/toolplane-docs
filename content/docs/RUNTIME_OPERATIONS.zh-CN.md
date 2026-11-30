@@ -31,7 +31,7 @@ Docker/Coolify 健康检查应使用 `/api/v1/readiness`，而不是 `/api/v1/he
 
 Docker 构建与运行阶段共用 `python-runtime-base`，确保 Prisma 组装时检测到的 OpenSSL ABI 与启动环境一致。须保持这些系统库一致，否则镜像可能只包含 OpenSSL 1.1 引擎，而生产需要 OpenSSL 3，导致启动时临时联网下载。上线前应使用最终镜像，在禁止外网访问的隔离备份数据库上验证 `prisma migrate deploy`。
 
-应用容器通过宿主 Docker daemon 运行原生能力预检时，预检脚本的暂存目录必须同时对应用容器和 daemon 宿主可见，且使用相同绝对路径。设置专用 `TMPDIR`，并将该目录按原路径 bind mount 到应用容器；不要为此暴露整个宿主 `/tmp`。仅设置容器内 `TMPDIR` 或使用容器私有临时目录，会在实际发布修订时触发 `PI_CAPABILITY_PREFLIGHT_FAILED` / `bind source path does not exist`，即使 readiness 已返回 200。受控重建后，除 readiness 外还须实际准备、应用一个 Pi 修订，再执行一次原生工具。
+原生能力预检和 SDK 安装一样，把可信的预检脚本经 stdin 交给无网络、只读根文件系统的捕获镜像，在容器自己的 tmpfs 里展开后执行，不再 bind mount 应用的临时目录，所以容器化部署不需要为它设置共享的 `TMPDIR`。早先为此配置的 `TMPDIR` 挂载可以保留，不再被使用。受控重建后，除 readiness 外还须实际准备、应用一个 Pi 修订，再执行一次原生工具。
 
 当前应用、SDK 沙箱与捕获平台使用 Node 26。受管启动器仍在 Next 前加载 `abort-signal.cjs`，对原生 `AbortSignal.any()` 的结果短暂添加再移除 abort 监听器，启动弱引用源信号跟踪。该兼容处理源于 Node 24.21 上曾观察到的嵌套组合信号保留与 `Set maximum size exceeded`，不表示已经证明 Node 26 存在相同缺陷。发布组装仍须将该文件与内嵌 `server.cjs` 放在同一目录；移除前须在目标 Node 版本运行 `pnpm vitest run tests/unit/abort-signal.test.ts` 并验证长时间运行行为。已经耗尽信号集合的进程须受控重启；只重启 MCP bridge 无法清空主进程的信号集合。
 
@@ -180,11 +180,25 @@ MCP 工具调用、资源读取和回调请求的结果原样返回给调用方�
 认证请求头或配置文件内容改写或拒绝结果；MCP 自身负责不在结果中返回凭据。
 写入日志前仍按上述规则脱敏。
 
+## 用户限额
+
+普通用户（`User.role` 不是 `admin`）默认最多拥有 **2 个工作区**，每个工作区最多 **2 个未退役的智能体**；另有存储配额。平台管理员不受工作区数和智能体数限制，存储配额仍然适用。管理员在**管理控制台 → 系统设置**修改默认值，在用户详情页为单个用户覆盖，范围都是 1–100，留空表示沿用默认值。用户详情页的工作区列表同时显示该用户拥有的工作区数和每个自有工作区的智能体用量。早先只保存了存储和工作区两项的默认设置仍然有效，缺少的智能体数按内置值 2 处理。
+
+智能体数按工作区**所有者**的限额计算，与谁发起创建无关。新建、克隆和控制 MCP 的 `create_agent` 都在同一个事务里先锁工作区、再锁所有者，然后计数，因此并发创建不会超额；达到上限时控制台返回 `AGENT_QUOTA_EXCEEDED`，控制 MCP 返回 `quota_exceeded`。退役智能体不占名额。转让工作区时，接收方已达到工作区上限会被拒绝；智能体数不在转让时检查。限额调低后，已有的智能体和工作区不会被删除，只是不能再新建。新建工作区面板、工作区切换菜单、新建智能体对话框和克隆页会显示“已用 n/上限”，到达上限时禁用创建并说明原因。
+
 ## KVM 电脑部署
 
 [KVM 电脑](./SANDBOXES.zh-CN.md#kvm-电脑)通过 `virsh` 使用宿主机的 libvirt（`TOOLPLANE_LIBVIRT_URI`，默认 `qemu:///system`），并用 `cloud-localds` 生成 cloud-init 盘。宿主机需要 KVM（`/dev/kvm`）、libvirt 和 QEMU；运行 ToolPlane 的用户需在 `libvirt` 组。首次创建时，ToolPlane 幂等创建存储池 `toolplane-vm`（`/var/lib/libvirt/images/toolplane-vm`）、NAT 网络 `toolplane-vm`（网桥 `tpvm0`，子网由 `TOOLPLANE_VM_SUBNET` 指定，默认 `10.213.0.0/24`，不得与宿主机已有网段冲突）和网络过滤器 `toolplane-vm-egress`／`toolplane-vm-nic`。libvirt 不可用时，创建返回 `VM_HOST_UNAVAILABLE`，不影响其他功能。
 
-容器部署默认不开启此功能。需要时叠加 `docker-compose.kvm.yml`，它把宿主机的 `/var/run/libvirt/libvirt-sock` 挂进应用容器，并要求用 `TOOLPLANE_LIBVIRT_GID` 指定该套接字所属组的数字 ID。挂载 libvirt 套接字等于把宿主机的虚拟化控制权交给应用，只应在可信主机上开启。
+电脑的[出站策略](./SANDBOXES.zh-CN.md#kvm-电脑)依赖运行时所有者进程在 VM 网关地址（默认 `10.213.0.1`）上监听的出站代理，端口由 `TOOLPLANE_VM_PROXY_PORT` 指定，默认 3128。代理按来源地址识别电脑，只接受来自已登记电脑地址的连接，所以应用必须和 `tpvm0` 在同一个网络命名空间：不能用端口映射把代理放进桥接容器，因为 libvirt 的 NAT 会把电脑发往其他网段的流量改写成网桥地址。代理不可用时，受限模式会以 `VM_EGRESS_PROXY_UNAVAILABLE` 被拒绝，只能使用全部允许；已处于受限模式的电脑保持断网。新电脑使用各自的网络过滤器，修改策略时就地更新，不需要重启。
+
+容器部署默认不开启此功能。需要时叠加 `docker-compose.kvm.yml`（`docker compose -f docker-compose.yml -f docker-compose.kvm.yml up -d`，需要 Docker Compose 2.24 及以上）。它做三件事：
+
+- 把宿主机的 `/var/run/libvirt/libvirt-sock` 挂进应用容器，并要求用 `TOOLPLANE_LIBVIRT_GID` 指定该套接字所属组的数字 ID。
+- 让应用使用宿主机网络。应用直接监听宿主机的 `APP_HOST_BIND:APP_HOST_PORT`（默认 `0.0.0.0:10030`）和 `CONNECTOR_WS_HOST_BIND:CONNECTOR_WS_HOST_PORT`（默认 `0.0.0.0:9321`），这两组变量的含义与桥接部署相同；这些端口和 3128 不能被宿主机上其他程序占用。
+- Postgres 和 Docker 套接字代理改为只发布在宿主机回环地址上，应用通过 `127.0.0.1:${POSTGRES_HOST_PORT:-5433}` 和 `127.0.0.1:${DOCKER_PROXY_HOST_PORT:-2375}` 连接它们。宿主机上的任何本地进程都能访问这两个端口，而 Docker 套接字代理可以创建容器，因此只能在没有其他不可信用户的主机上使用。
+
+挂载 libvirt 套接字等于把宿主机的虚拟化控制权交给应用，同样只应在可信主机上开启。
 
 Ubuntu 上 libvirt 启用了 AppArmor，ToolPlane 生成的域使用 `type='file'` 磁盘，以便 AppArmor 能放行 qcow2 的基础镜像链；手工修改域定义时不要改成 `type='volume'`。删除电脑时会一并清理域、磁盘、cloud-init 盘和 DHCP 静态分配；启动对账只记录库中没有对应记录的 `toolplane-vm-*` 域，不会自动删除。
 
@@ -322,7 +336,7 @@ Conversation、A2A context 和 Work 固定不可变修订及包制品，更新�
 于扩展工厂。原生 npm 快照必须匹配执行平台与架构，不能改标签或移植字节冒充兼容。
 Control MCP 只创建原生 `pi-sdk` 草稿；创建不等于执行授权，须明确配置、授权并发布不可变修订。
 
-Pi SDK 执行依赖由 `src/lib/agents/pi-runtime.ts` 从上述固定 digest 镜像离线导出并在创建／发布事务前准备，不依赖聊天时运行包管理器。宿主缓存按版本、架构和镜像摘要隔离；单进程合并并发请求，跨进程使用互斥锁，校验后原子发布。`scripts/pi-sdk-install.mjs` 只接收已准备的本地归档，在 Agent 卷安装前验证完整内容、路径、链接和包版本；运行时不存在才本地分发，部分安装拒绝执行。SDK 缓存不包含 Agent 配置、会话、模型密钥或运行时令牌；升级镜像须重新准备代码指定的对应制品，不能以任意上游新版本替代。
+Pi SDK 执行依赖由 `src/lib/agents/pi-runtime.ts` 从上述固定 digest 镜像离线导出并在创建／发布事务前准备，不依赖聊天时运行包管理器。宿主缓存按版本、架构和镜像摘要隔离；单进程合并并发请求，跨进程使用互斥锁，校验后原子发布。新会话沙箱只读挂载按制品摘要命名的 `toolplane-pi-sdk-*` 卷，不再逐个会话安装；旧制品的卷不会自动删除，升级后确认没有沙箱挂载它再用 `docker volume rm` 清理。`scripts/pi-sdk-install.mjs` 只接收已准备的本地归档，验证完整内容、路径、链接和包版本；运行时不存在才本地分发，部分安装拒绝执行。SDK 缓存和共享卷都不包含 Agent 配置、会话、模型密钥或运行时令牌；升级镜像须重新准备代码指定的对应制品，不能以任意上游新版本替代。
 
 从 0.87.1 升级时，在应用实际连接的 Docker daemon 上构建上文的 `toolplane-pi-package-capture:1.5.2`，旧镜像不能充当 1.5.2 导出或预检镜像。版本标签相同也不代表可信捕获脚本相同；应用更新涉及这些脚本时仍须重建。debugpy 的独立捕获镜像不能替代这个本地 SDK 捕获标签，见[工具镜像部署](#agent-工具镜像部署)。
 
