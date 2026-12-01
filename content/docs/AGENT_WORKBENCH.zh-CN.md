@@ -8,6 +8,7 @@
 - 设置编辑的是草稿；经过现有的准备、权限审核和应用流程后，才形成新的不可变修订。现有会话仍需显式升级，不会因为打开开关自动获得权限。具体流程见[运行时实现](./AGENT_RUNTIMES.zh-CN.md)。
 - 工具权限取**会话固定修订与实时 Agent 授权的交集**：后来开启的草稿不能扩大旧会话权限，实时撤销可以拒绝后续平台调用。沙箱扩展关闭在下一轮准备时重载，不强行中断已经开始的工具。
 - 同一 Agent 的会话共享持久沙箱，目录分离不是 shell 安全隔离。工具审批、流式规则和密钥混淆均不能替代容器、挂载与网络边界。
+- **预热**：在新会话输入框里打下第一个字时，控制台为你创建一个隐藏的草稿会话并启动它的沙箱；发送第一条消息时直接接管这个已启动的沙箱，模型约 5 秒内开始工作，不预热时约 10 秒。草稿只属于创建它的用户，不出现在会话列表里，也不会自己执行任何回合。10 分钟内再次打开同一 Agent 的新会话会复用同一份草稿；20 分钟后不能再接管，30 分钟后连同沙箱一起删除。每人同时最多 4 份草稿。首条消息带附件、或期间 Agent 应用了新修订时，不使用草稿，按原流程新建会话。
 
 ## 查看输出与共享只读观察
 
@@ -113,7 +114,6 @@ Web 会话工具审批接口接受登录态或个人 API token：检查账户有
 | 搜索 | `web_search`、`web_fetch` | 平台受控搜索、读取公开文本网页 |
 | 上下文 | `memory_retain`、`memory_recall`、`memory_forget` | 平台数据库中的 Agent 记忆 |
 | Shell | `eval` | 沙箱内持久 Python/JavaScript 代码单元 |
-| 浏览器 | `browser` | 沙箱内 Chromium 页面操作与截图 |
 | 搜索 | `lsp` | 沙箱内 TypeScript/JavaScript 与 Python 只读代码查询 |
 | Shell | `debug` | 沙箱内启动 Python/Node 调试会话 |
 | 上下文 | `checkpoint`、`rewind`、`context_notes` | 原生会话分支检查点、上下文回退与笔记 |
@@ -141,13 +141,9 @@ Web 会话工具审批接口接受登录态或个人 API token：检查账户有
 
 同一会话每种语言独立保留变量；普通代码异常不清空已赋值状态。空闲 15 分钟、宿主重启、崩溃、reset 或无法中断的超时会丢失变量，结果用 `stateReset/notice` 明示，不能当作恢复成功。同语言重叠调用返回 busy。输出最多 50 KiB，截断有标记；代码的线程、进程和磁盘副作用不回滚，内核不是 bash 之外的安全隔离域。
 
-### browser：沙箱 Chromium，不是用户 Chrome
+### 浏览器
 
-操作包括 `open/click/type/press/screenshot/text/evaluate/close`；type 在光标处插入而非自动清空，evaluate 是页面 JS 而非 Node。截图为 1024×768 viewport JPEG（最多 150 KiB，非全页），工具结果中可预览/放大/下载；文本与 evaluate 结果最多 16,000 字符并标明截断。
-
-每会话一个浏览器，页面和临时 Cookie 在常驻宿主多轮中保留，空闲 5 分钟、close、宿主重载或重启后不恢复 profile。动作总时限 30 秒，取消/超时回收进程。没有用户 Chrome relay、远程 CDP 或真实用户浏览器登录态；截图中的可见秘密无法靠文本脱敏清除，大量截图还可能超过既有活动回放总限额。
-
-需要含 Chromium 的镜像，旧/自定义镜像没有它时返回 `BROWSER_CHROMIUM_MISSING`，不自动安装。`isolated` 是允许出网的独立 bridge，`none` 才是断网；none 下 HTTP(S) open 被拒，file/data/about 仍可用，文件只见沙箱。Chromium 使用容器的安全边界，不额外提供浏览器 OS sandbox。部署见[沙箱默认镜像](./SANDBOXES.zh-CN.md#docker-linux)。
+原来的无头 `browser` 可选工具已下线。旧修订里的 `browser` 仍可读取，但不再加载。需要浏览器时，在 Agent 设置的内置工具或 Work 的**屏幕**面板里打开**浏览器**，Agent 会改用 `desktop_browser`：它操作用户能实时观看、随时接管的那个 Chromium 窗口。详见[桌面与接管](./SANDBOXES.zh-CN.md#桌面与接管)。
 
 ### lsp：五种只读查询
 
