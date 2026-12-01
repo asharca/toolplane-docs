@@ -386,7 +386,7 @@ Agent/Assistant 自动发布只刷新 MCP 授权的新修订；已有会话保�
 不作为新审批入口；旧 `waiting_approval` Work 标为失败，不自动执行或重放。
 数据库仅保存有界 Web 投影，原生会话文件仍是 todo 和上下文的权威来源。
 
-每个 Pi 会话按固定修订环境懒创建一个独立的 gVisor（`runsc`）沙箱，会话之间不共享可写卷；宿主机必须在 Docker 中注册 `runsc`，否则拒绝启动会话沙箱。原生状态在会话目录的 `.toolplane/runtimes/pi-sdk/agents/<agent-id>/` 下。数据库管理会话身份、修订、包固定引用、任务回执与授权。空闲 15 分钟停止容器；连续 7 天无活动时，Pi 原生状态写入 `PiSessionCheckpoint` 后删除容器和卷，下次执行时在新沙箱中恢复。保留 context 必须重新打开原会话；状态丢失须排查或恢复卷，不伪造历史。
+每个 Pi 会话按固定修订环境懒创建一个独立的 gVisor（`runsc`）沙箱，会话之间不共享可写卷；宿主机必须在 Docker 中注册 `runsc`，否则拒绝启动会话沙箱。新会话以 `/workspace` 为工作目录，原生状态在 `/workspace/.toolplane/runtimes/pi-sdk/agents/<agent-id>/`；此前的会话保留 `/workspace/conversations/…` 会话目录及其下的状态路径。数据库管理会话身份、修订、包固定引用、任务回执与授权。空闲 15 分钟停止容器；连续 7 天无活动时，Pi 原生状态写入 `PiSessionCheckpoint`（含来源布局）后删除容器和卷，下次执行时在同一布局的新沙箱中恢复。保留 context 必须重新打开原会话；状态丢失须排查或恢复卷，不伪造历史。应用 `20261201010000_flat_session_workspace` 后生成客户端并重启；已有检查点按嵌套布局恢复。
 
 每会话沙箱切换须备份后应用 `20261127000000_session_sandboxes`，生成客户端并重启。迁移把旧的 Agent 级共享沙箱标记为只读归档，并由运行时所有者停止其容器；某个会话首次执行时，只把它自己的会话目录和 Pi 状态复制到新的会话卷，再原子移动 Conversation／Context／Work／PiSessionPackageSet 映射。共享 HOME、`/workspace/shared` 不迁移，原卷只读保留至 Agent 删除。OMP 既有卷和标题前导记录、消息正文仅作历史保留，不触发执行迁移。不得把旧授权令牌复制成新执行凭据。
 

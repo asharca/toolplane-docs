@@ -106,7 +106,7 @@ SDK 要求 Linux、Node 26，原生包架构须匹配 Docker daemon。可信运�
 
 ## 4. 会话固定引用与会话沙箱
 
-新 Conversation、Work 和本地 A2A context 持久化 `agentRevisionId`；Work 在分配目录前的准入阶段固定修订。每个会话按自己固定的修订环境懒创建一个独立的 gVisor 沙箱，不读取当前可变模板；绑定在会话上的本地 A2A Context 与该会话共用沙箱，无 Conversation 的 A2A Context 单独一个。卷内路径保持不变：会话目录为 `/workspace/conversations/conversation-<身份摘要>/` 或 `context-<身份摘要>`，Pi SDK 安装在 `/workspace/.toolplane/runtime-packages/`，HOME 与 XDG 目录为 `/workspace/.toolplane/agent-home`。由于卷只属于一个会话，CLI 登录（如 `gh auth login`）、Git 全局配置和用户级安装都只在本会话内有效；需要跨会话或跨 Agent 共享时挂载外挂沙箱。同一会话串行，同一 Agent 的不同会话在各自沙箱中、在管理员的单 Agent／平台并发限额内并行；停止、删除、回收等生命周期操作只独占该会话的沙箱。
+新 Conversation、Work 和本地 A2A context 持久化 `agentRevisionId`；Work 在分配目录前的准入阶段固定修订。每个会话按自己固定的修订环境懒创建一个独立的 gVisor 沙箱，不读取当前可变模板；绑定在会话上的本地 A2A Context 与该会话共用沙箱，无 Conversation 的 A2A Context 单独一个。新会话的工作目录就是 `/workspace`（沙箱配置记 `layout: "flat"`）；此前创建的会话、由旧共享沙箱迁移的会话，以及从嵌套布局回收检查点恢复的会话，继续使用 `/workspace/conversations/conversation-<身份摘要>/` 或 `context-<身份摘要>`，保证原生历史和附件中的绝对路径仍然有效。Pi SDK 安装在 `/workspace/.toolplane/runtime-packages/`，HOME 与 XDG 目录为 `/workspace/.toolplane/agent-home`。由于卷只属于一个会话，CLI 登录（如 `gh auth login`）、Git 全局配置和用户级安装都只在本会话内有效；需要跨会话或跨 Agent 共享时挂载外挂沙箱。同一会话串行，同一 Agent 的不同会话在各自沙箱中、在管理员的单 Agent／平台并发限额内并行；停止、删除、回收等生命周期操作只独占该会话的沙箱。
 
 显式调用 Agent 会话的 `POST /api/v1/agents/{agentId}/conversations/{conversationId}/revision` 升级时，Conversation、关联 Work 及属于该会话的普通入口 Context 在同一事务内前移到当前修订；Context 的目标绑定同步更新，ID、原生状态和目录不变。环境（镜像、网络等）变化只作用于该会话自己的沙箱，其他会话的固定引用不变。历史任务、授权快照、消息和幂等回执不重写。存在排队、执行、等待输入/授权或尚未停止的后代任务时拒绝升级。普通发送消息不会隐式升级。
 
@@ -114,7 +114,7 @@ SDK 要求 Linux、Node 26，原生包架构须匹配 Docker daemon。可信运�
 
 条目下架后，新建 Work 在写入 Conversation/Work 记录前返回 `PI_PACKAGE_UNAVAILABLE`，不为新任务分配执行资源；已有会话仍按上述固定引用与实时撤销规则处理。
 
-数据库管理身份、修订/沙箱绑定、授权与任务回执；官方 SDK JSONL 文件管理原生对话状态。状态限定在当前会话目录的 `.toolplane/runtimes/<运行时>/agents/<agent-id>/`；本地 A2A 复用持久化 context ID。私有宿主状态跟踪 new/fork/switch 后实际选中的 SDK 会话，与旧 Harness 检查点无关。旧独立卷首次使用时校验后复制到会话目录，原卷停止并只读保留至 Agent 删除；迁移只改原生路由头及状态路径，不重写消息正文、修订或插件 checksum。
+数据库管理身份、修订/沙箱绑定、授权与任务回执；官方 SDK JSONL 文件管理原生对话状态。状态限定在会话工作目录的 `.toolplane/runtimes/<运行时>/agents/<agent-id>/`；本地 A2A 复用持久化 context ID。私有宿主状态跟踪 new/fork/switch 后实际选中的 SDK 会话，与旧 Harness 检查点无关。回收检查点记录来源布局（`PiSessionCheckpoint.flatWorkspace`），恢复时沿用同一布局。旧独立卷首次使用时校验后复制到会话目录，原卷停止并只读保留至 Agent 删除；迁移只改原生路由头及状态路径，不重写消息正文、修订或插件 checksum。
 
 保留 context 必须重新打开原生会话。持久历史丢失，或宿主在首次会话文件落盘前丢失，返回 `PI_SDK_SESSION_MISSING`。历史修订/包固定引用未解决返回 `AGENT_REVISION_UNRESOLVED`；包集合不匹配返回 `PI_SDK_PACKAGE_SET_CHANGED`。应排查或恢复匹配工作卷，不得从当前默认猜测固定引用、修改 checksum、重放消息，或新建空会话冒充恢复。
 

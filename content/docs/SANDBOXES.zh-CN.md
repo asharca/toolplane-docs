@@ -112,7 +112,7 @@ LSP/debug 依赖完整性校验失败须恢复正确制品，不自动覆盖用�
 
 #### 每会话独立沙箱
 
-参照 Claude Code cloud 的做法，每个会话拥有自己的容器和 `/workspace` 卷：绑定在会话上的本地 A2A Context 与该会话共用沙箱，没有绑定会话的 Context 单独一个。会话目录（`/workspace/conversations/…`）、HOME（`/workspace/.toolplane/agent-home`）、XDG 目录和 Pi 原生状态的路径不变，但它们所在的卷只属于这个会话：CLI 登录、`~/.local/bin`、`apt`／`npm -g`／`pip` 安装都只对本会话可见。需要在会话或智能体之间共享文件、登录态或软件时，挂载一个[外挂沙箱](#外挂沙箱)。文件面板和终端以当前会话目录为根，文件面板拒绝 `.toolplane` 路径；终端流每 15 秒重新校验凭据、成员资格和映射。打开尚未执行的会话不会展示或创建工作区。
+参照 Claude Code cloud 的做法，每个会话拥有自己的容器和 `/workspace` 卷：绑定在会话上的本地 A2A Context 与该会话共用沙箱，没有绑定会话的 Context 单独一个。新会话直接以 `/workspace` 为工作目录；更早的会话保留原来的 `/workspace/conversations/…` 目录，路径不变。HOME（`/workspace/.toolplane/agent-home`）、XDG 目录和 Pi 原生状态都在这个只属于本会话的卷里：CLI 登录、`~/.local/bin`、`apt`／`npm -g`／`pip` 安装都只对本会话可见。需要在会话或智能体之间共享文件、登录态或软件时，挂载一个[外挂沙箱](#外挂沙箱)。文件面板和终端以会话工作目录为根，文件面板和 `@` 文件搜索隐藏并拒绝 `.toolplane` 路径；终端流每 15 秒重新校验凭据、成员资格和映射。打开尚未执行的会话不会展示或创建工作区。
 
 每个会话固定自己的修订环境创建沙箱，同一智能体的会话可以同时固定在环境不同的修订上；升级只影响被升级的会话。
 
