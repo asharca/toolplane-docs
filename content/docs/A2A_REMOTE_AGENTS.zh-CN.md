@@ -56,30 +56,27 @@ Card 是能力声明，不是信任证明。本功能没有进行 Card 签名认
 ## 从原生 Agent 任务委派
 
 开启调用方出站协作，分别批准远端连接允许列表与版本化目标策略，再发起本地任务。
-运行时受限 MCP 工具新增：
+Pi 执行中使用与本地委派相同的协作工具，远程目标写成 `remote:<连接 ID>`：
 
 | 工具 | 用途 |
 |---|---|
-| `a2a_list_remote_agents` | 发现当前 Agent 被允许使用的有效远程连接 ID 与名称 |
-| `a2a_send_remote_message` | `remoteAgentId` 加标准 SendMessageRequest，创建同一个原生核心中的子任务 |
-| `a2a_get_task` / `a2a_cancel_task` | 查询或请求取消当前父任务的直接子任务 |
-| `a2a_await_tasks` | 结束本轮并持久等待本地/远程子任务，之后恢复父任务 |
+| `pi_a2a_peers` | 列出当前 Agent 可用的目标，远程连接以 `remote:<连接 ID>` 出现 |
+| `pi_a2a_submit` | 向目标委派一条请求，在同一个原生核心中创建子任务；默认最多等待约 4.5 分钟 |
+| `pi_a2a_status` / `pi_a2a_cancel` | 查询或请求取消当前父任务的直接子任务 |
 
-工具使用示意（在 Agent 的受限运行环境中调用，不是新的 A2A 网络方法）：
+工具参数示意（在 Agent 的受限运行环境中调用，不是新的 A2A 网络方法）：
 
 ```json
 {
-  "remoteAgentId": "<已注册并授权的连接ID>",
-  "request": {
-    "message": {
-      "messageId": "<新消息的唯一ID>",
-      "role": "ROLE_USER",
-      "parts": [{ "text": "只审查以下明确提供的代码，不读取其他文件。" }]
-    },
-    "configuration": { "returnImmediately": true, "historyLength": 0 }
-  }
+  "target": "remote:<已注册并授权的连接ID>",
+  "messageId": "<新消息的唯一ID>",
+  "message": "只审查以下明确提供的代码，不读取其他文件。"
 }
 ```
+
+平台把它转换成标准 `SendMessageRequest` 发给远端，使用 `returnImmediately` 和
+`historyLength: 0`。工具和返回参数的完整说明见
+[本地协作的运行时协作工具](A2A_LOCAL_COLLABORATION.zh-CN.md#运行时协作工具)。
 
 内容会离开 ToolPlane：不要未经授权提交私人文件、记忆或凭据。平台只发送本次明确的
 文本，不投影本地账户、模型凭据、运行 Token、授权元数据或本地任务 ID。远端要求的租户
@@ -91,6 +88,22 @@ ToolPlane Task ID 与远端 Task ID 分开。查询与续写使用返回的 **To
 平台内部保存对应关系；INPUT_REQUIRED 时用相同子 taskId、新 messageId 补充信息。
 远端文本作为不可信任务数据传回父任务，不能作为系统指令或权限。恢复时再次核对远端授权；已撤权的结果不再注入父任务。远程 Agent 不会因为
 本次委派而得到继续调用 ToolPlane 私人 Agent 的能力。
+
+## 继续同一远端会话
+
+`pi_a2a_submit` 传入之前委派给同一远程目标的子任务 `taskId` 时，后续请求留在远端原来的
+会话里：
+
+- 子任务正在追问时，平台用远端的 `taskId` 和 `contextId` 回答原任务。
+- 子任务已终结时，平台创建新的本地子任务并加入原 Context；发往远端的消息带上该会话
+  最近一次远端返回的 `contextId`，并在 `referenceTaskIds` 中引用之前的远端任务。远端
+  可以据此沿用会话历史，这是 A2A 1.0 的任务细化方式；是否保留历史由远端实现决定。
+- 只返回消息、不创建任务的远端，平台记下消息中的 `contextId`，后续请求同样带上它。
+- 发往远端的只有远端自己返回的 Task ID 与 Context ID，ToolPlane 本地任务 ID 不会发出。
+
+如果远端已经不认识这个会话并返回 `TaskNotFound`，说明它没有接受这条消息，平台会去掉
+`contextId` 和 `referenceTaskIds` 重新发送一次，在远端开始新会话。这是一次新的提交，不是
+重复执行；其他错误不会触发重发。不传 `taskId` 的委派总是在远端开始新会话。
 
 ## 等待、取消和故障恢复
 

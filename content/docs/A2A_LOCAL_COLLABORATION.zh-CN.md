@@ -71,20 +71,46 @@ curl "$TOOLPLANE_URL/api/v1/workspaces/$WORKSPACE/agents/$AGENT_ID/a2a/local" \
 `SendMessage`。同一消息 ID 只可重试完全相同的内容。`taskId` 用于尚未终结且需要输入的
 任务；已终结任务需要创建新任务。原生 RPC 和返回状态不增加自定义的委派方法或等待状态。
 
+### 在同一 Context 中继续
+
+已终结任务的后续问题可以放进原来的会话：新的 `SendMessage` 不带 `taskId`，在
+`message.contextId` 填原任务的 Context，并可用 `referenceTaskIds` 引用前一个任务。接收方
+在同一原生会话里执行新任务，能看到之前的对话。规则如下：
+
+- 同一 Context 同时只能有一个执行中的任务，前一个任务未终结时提交会被拒绝。
+- 同时提供 `taskId` 与 `contextId` 时二者必须属于同一 Context，否则请求无效。
+- `referenceTaskIds` 只能引用调用方自己可见的任务，只作为上下文提示，不授予权限。
+- Context 固定创建时的 Agent 修订。目标 Agent 应用新修订后，旧 Context 不能继续，需要新建任务。
+- Context 自创建起按授权中的保留天数到期（最长 30 天），到期或被清理后再引用返回 `TaskNotFound`。
+
 ## 运行时协作工具
 
-每轮本地任务会注入一个受限 MCP 桥接器。MCP 是 CLI 的工具接入口，不是另外一套 A2A
-网络协议或独立的任务存储。
+Pi 执行中的协作工具如下，没有出站授权时不提供 `pi_a2a_*`。它们调用同一任务核心，
+不是另外一套 A2A 网络协议或独立的任务存储；目标统一写成 `agent:<Agent ID>`（本工作区
+Agent）或 `remote:<连接 ID>`（已注册的远程 A2A Agent）。
 
 | 工具 | 作用 |
 | --- | --- |
-| `a2a_list_agents` | 仅返回当前被关联且配置有效的目标 ID 与名称，无需内部开关 |
-| `a2a_send_message` | `agentId` 加标准 A2A `SendMessageRequest`，交给同一任务核心，立即返回 Task |
-| `a2a_get_task` | 查询当前任务直接委派的子任务，含追问与交付物 |
-| `a2a_cancel_task` | 请求取消直接子任务及其后代 |
-| `a2a_await_tasks` | 记录要等待的直接子任务 ID，然后正常结束本轮 |
-| `a2a_request_input` | 记录追问，然后正常结束本轮；不能批准操作 |
+| `pi_a2a_peers` | 返回当前 Agent 已获准调用的本地与远程目标 |
+| `pi_a2a_submit` | 委派一条请求，默认最多等待约 4.5 分钟并返回结果与文件；仍在运行时返回 `pending: true`。`wait: false` 可先发起多个子任务；`files` 附带沙箱文件；`taskId` 继续之前的子任务（见下文） |
+| `pi_a2a_status` | 查询直接子任务的状态、结果和已接收文件；`retryFiles` 只重试文件接收，不重跑任务 |
+| `pi_a2a_cancel` | 请求取消直接子任务及其后代，是否已停止仍需确认 |
 | `a2a_publish_artifact` | 向当前任务发布不可变的文本、JSON 或任务文件交付物 |
+
+`messageId` 由模型为每次提交生成；相同 ID 与相同内容的重试返回已接受的任务，不会重复委派。
+
+### 继续同一个子任务会话
+
+`pi_a2a_submit` 的 `taskId` 填同一父任务之前委派给**同一目标**的直接子任务 ID：
+
+- 该子任务正在追问（INPUT_REQUIRED）时，本条消息作为对追问的回答，继续原子任务。
+- 该子任务已终结时，创建一个新的子任务并加入原来的 Context，子 Agent 在同一原生会话里
+  继续，能看到之前的对话；前一个子任务作为 `referenceTaskIds` 引用。
+- 不传 `taskId` 时每次委派都开始新的 Context，子 Agent 看不到之前的对话。
+
+`taskId` 不是当前父任务的直接子任务时调用失败；Context 的归属、目标绑定和修订会在提交时
+再次校验，上一节的 Context 规则同样适用。远程目标的续接方式见
+[远程 A2A Agent](A2A_REMOTE_AGENTS.zh-CN.md#继续同一远端会话)。
 
 模型不能提供调用用户、父任务、根任务、委派深度、截止时间或授权凭据来覆盖服务端状态。
 签名运行凭据同时绑定任务与本轮执行租约，不能拿普通模型代理 Token 委派任务。
@@ -93,19 +119,19 @@ curl "$TOOLPLANE_URL/api/v1/workspaces/$WORKSPACE/agents/$AGENT_ID/a2a/local" \
 
 ## 等待、追问和恢复
 
-父 Agent 委派 B、C 后调用 `a2a_await_tasks`，并**正常结束当前执行轮次**。核心记录等待
-条件、回收执行租约和沙箱写入槽；父 Task 对外仍为 `TASK_STATE_WORKING`。内部 `phase`
-区分 queued、executing、waiting、resumable、paused、done，不把这些作为 A2A 枚举发送。
+`pi_a2a_submit` 默认在工具内等待子任务，最长约 4.5 分钟。仍未完成，或用 `wait: false`
+发起后，父 Agent 可以继续其他工作、稍后用 `pi_a2a_status` 查询；如果本轮**正常结束**时
+仍有未终结的直接子任务，核心记录等待条件、回收执行租约和沙箱写入槽，父 Task 对外仍为
+`TASK_STATE_WORKING`。内部 `phase` 区分 queued、executing、waiting、resumable、paused、
+done，不把这些作为 A2A 枚举发送。
 
-所有选中的子任务完成、失败、取消或需要输入/授权时，父任务进入可恢复阶段。领取动作
+等待的子任务全部完成、失败、取消或需要输入/授权时，父任务进入可恢复阶段。领取动作
 在事务与租约控制下只发生一次；父任务在原 Context 获得一条用户角色的结果通知并继续。
 子任务内容是**不可信任务数据**，不是系统指令或权限。结果过大时只附 ID，调用方通过
 查询工具取回，不把无限文本塞进上下文。
 
-子任务追问会唤醒父任务。父任务可用相同子 `taskId`、新 `messageId` 补充信息，再次等待；
-无法回答时可向自己的调用者追问。即使父任务忘记显式等待，正常退出时也会自动等待仍未
-终结的直接子任务，避免把委派中的工作误报为全部完成。不能通过崩溃或超时把任务伪装
-成一次成功暂停。
+子任务追问会唤醒父任务。父任务用 `pi_a2a_submit` 的 `taskId` 回答该子任务，再次等待；
+无法回答时可向自己的调用者追问。不能通过崩溃或超时把任务伪装成一次成功暂停。
 
 根任务取消、失败或授权失效会传播至后代。运行中的任务先收到取消请求，执行器真正
 停止后才确认取消；已经发生的外部操作不会回滚。服务重启保留持久等待/可恢复记录，但

@@ -256,7 +256,7 @@ OMP 不再提供新建、发布、回滚执行、续写、原生子任务或执�
 
 ### 平台 Agent 委派
 
-Pi 可勾选同工作区已有且就绪的 Agent；每个子 Agent 使用自己的已应用修订、模型、技能、MCP、插件与独立沙箱。调用沿用本地 A2A 的 `pi_a2a_peers`、`pi_a2a_submit`、`pi_a2a_status` 和 `pi_a2a_cancel`。`pi_a2a_submit` 默认等待子任务结束（最长约 4.5 分钟），返回结果与文件；仍在运行时返回 `pending: true`，使用 `pi_a2a_status` 查询。`wait: false` 可先发起多个独立任务。
+Pi 可勾选同工作区已有且就绪的 Agent；每个子 Agent 使用自己的已应用修订、模型、技能、MCP、插件与独立沙箱。调用沿用本地 A2A 的 `pi_a2a_peers`、`pi_a2a_submit`、`pi_a2a_status` 和 `pi_a2a_cancel`。`pi_a2a_submit` 默认等待子任务结束（最长约 4.5 分钟），返回结果与文件；仍在运行时返回 `pending: true`，使用 `pi_a2a_status` 查询。`wait: false` 可先发起多个独立任务。传入之前子任务的 `taskId` 可让子 Agent 在同一会话里继续，见[继续同一个子任务会话](A2A_LOCAL_COLLABORATION.zh-CN.md#继续同一个子任务会话)。
 
 勾选并应用父 Agent 修订授权父级调用该子 Agent，不要求子级打开面向直接调用的入站开关。设置说明未就绪原因；执行重新检查工作区、固定与实时目标授权、有向关联、深度、循环与预算。凭据和沙箱目录不共享，文件经委派接口传递。只保留远程目标时，出站开关仍由 A2A 设置控制。
 
