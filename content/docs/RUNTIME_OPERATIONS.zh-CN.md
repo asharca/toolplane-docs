@@ -43,6 +43,8 @@ Docker 构建与运行阶段共用 `python-runtime-base`，确保 Prisma 组装�
 
 应用镜像、Agent 默认沙箱、Pi SDK 捕获、LSP 工具和 debugpy 是不同制品。准备辅助镜像不授予 Agent 工具权限，也不更新已有固定修订。工具使用步骤见[Agent 工作台与工具](./AGENT_WORKBENCH.zh-CN.md)，环境边界见[Agent 沙箱](./SANDBOXES.zh-CN.md)。
 
+Pi 运行时镜像（应用仓库 `src/lib/agents/pi-version.ts` 中的 `PI_RUNTIME_IMAGE`）无需手动构建：应用启动和每次使用前都会在其连接的 Docker daemon 上检查，缺失（包括被 `docker image prune -a` 清理）时自动拉取，失败报告 `PI_RUNTIME_IMAGE_UNAVAILABLE`。离线或无法访问 ghcr.io 的部署须提前用 `docker pull` 或 `docker load` 在该 daemon 上载入同名镜像。
+
 ### 默认沙箱镜像与 Chromium
 
 1. 在目标代码中构建 Dockerfile 的 `sandbox` target，或等待 `.github/workflows/sandbox-image.yml` 成功发布。工作流在 main 的 Dockerfile/workflow 变化、发布 tag 或人工触发时构建 `linux/amd64` 镜像；未成功发布前不能假定 GHCR 制品已经存在。
@@ -284,6 +286,8 @@ Ubuntu 上 libvirt 启用了 AppArmor，ToolPlane 生成的域使用 `type='file
 官方仓库要求每个插件根目录提供非空 README.md，说明用法、运行时与外部依赖、所需工具和网络、配置键（不得放密钥值）、限制及许可。该作者侧要求不追溯修改既有发布版本；本机导入包也可能本来没有 README。GitHub 目录目前捕获 Pi 包，OMP 私有导入不因此自动转换为可公开分发的 Pi 包。
 
 单插件仓库可以不提供 `registry.json`，直接在根目录提供 Pi `package.json`；插件路径为空，ID 从包名 slug 化派生。同一 ID/版本不能对应不同 digest；任何内容修改都应增加版本。v2 索引明确报错 `registry.json v2 is no longer supported; migrate to v3`，不会自动兼容解析。
+
+既没有 `registry.json` 也没有根 `package.json` 的仓库，只要包含 `SKILL.md`（[Agent Skills](https://agentskills.io) 格式），就按单插件 Agent Skills 仓库同步，可直接登记 `anthropics/skills` 这类社区仓库。插件 ID 从仓库名 slug 化派生；只捕获直接包含 `SKILL.md` 的目录及其子树，README、CI 配置等其他文件不进入插件。平台为捕获内容生成只列出这些技能目录的 Pi `package.json`（`pi.skills`），不声明扩展、MCP、环境变量或代理。版本为 `0.0.0-skills-<12 位摘要>`，由捕获文件计算：只改动技能目录以外的文件不产生新版本，修改任一技能文件会产生新版本。列表名称取仓库名，标签为 `skills`；只有一个技能时摘要取其 frontmatter `description`。根目录本身有 `SKILL.md` 时整个仓库都是技能目录。技能目录内的软链接或子模块会使同步失败；以后加入根 `package.json` 时改按 Pi 包同步，插件 ID 随包名变化。
 
 ### 同步与更新提示
 
