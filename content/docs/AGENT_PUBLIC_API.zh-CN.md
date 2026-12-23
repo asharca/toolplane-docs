@@ -1,5 +1,6 @@
 # Agent 公共 API
 
+> 如需在外部业务系统或网站中接入 Assistant 或 Pi Agent（OpenAI Responses/Conversations/Files 兼容服务端 API，或零后端 `<script>` 公开网页悬浮助手），请使用 [外部应用与网页悬浮助手](./EXTERNAL_APPS.zh-CN.md)。本页仅记录已退役的旧版 Endpoint 公共 API 契约。
 
 公共 API 的路由、认证、版本化 Endpoint、限额与审计基础设施保留，但当前所有运行时的 `publicEndpoint=false`，不支持公共 Endpoint 发布或新执行。A2A 服务启用在创建客户端/密钥前返回 `runtime_unsupported`（HTTP 409），旧公开发布 action 已删除。公开 A2A 的新消息及续写在持久化前拒绝（内部 HTTP 410，传输层可能序列化为协议错误）；退役的 Responses/OpenAI HTTP 执行入口仍返回 HTTP 410，不转接 Pi 或其他适配器，不创建新 Run 或 runtime 分配。已有凭据、配额、历史查询、取消与重放数据契约保留，但不会恢复已退役执行。关闭服务和撤销现有密钥仍可操作。
 
