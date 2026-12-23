@@ -3,7 +3,8 @@ import type { Doc } from "./docs-links";
 
 const categories: Record<string, Doc["category"]> = {
   AGENT_PUBLIC_API: "api", AGENT_CONTROL_MCP: "api", A2A_NATIVE: "api",
-  A2A_MCP_BRIDGE: "api", REMOTE_MCP_HTTP: "api", ARCHITECTURE: "developers",
+  A2A_MCP_BRIDGE: "api", REMOTE_MCP_HTTP: "api", EXTERNAL_APPS: "api",
+  ARCHITECTURE: "developers",
   AGENT_RUNTIMES: "developers", RELEASES: "developers", UI_LIBRARY: "developers",
   RUNTIME_OPERATIONS: "developers", OBSERVABILITY: "developers",
   A2A_VALIDATION: "developers", A2A_E2E_VALIDATION: "developers",

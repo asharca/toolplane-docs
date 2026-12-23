@@ -34,6 +34,7 @@
 | [远程 MCP HTTP](./REMOTE_MCP_HTTP.zh-CN.md) | HTTP/HTTPS 端点、明文传输确认与能力指纹 |
 | [沙箱与连接器](./SANDBOXES.zh-CN.md) | Docker、默认沙箱镜像、可选工具依赖、网络、设备连接、终端与屏幕 |
 | [Agent Control MCP](./AGENT_CONTROL_MCP.zh-CN.md) | 从 MCP 客户端创建 Pi 草稿和调用 Agent |
+| [外部应用与网页悬浮助手](./EXTERNAL_APPS.zh-CN.md) | 服务端 OpenAI Responses/Conversations/Files API、零后端 `<script>` 网页悬浮助手、域名白名单与多层配额 |
 | [公共 Agent API](./AGENT_PUBLIC_API.zh-CN.md) | 保留的鉴权、限额、历史与当前执行限制 |
 | [A2A 控制台接入](./A2A_CONSOLE.zh-CN.md) | 连接示例、凭据与本地任务调试 |
 | [A2A MCP 适配](./A2A_MCP_BRIDGE.zh-CN.md) | 外部 MCP 客户端的原生任务协议 |
