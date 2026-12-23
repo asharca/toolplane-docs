@@ -33,7 +33,7 @@ flowchart LR
 ### 1. 创建应用与服务端密钥
 
 1. 在控制台进入 **工作区 → 外部应用（`/app/<workspace>/external-apps`）**。
-2. 新建应用，选择回答目标：一个 **Assistant** 或一个 **Pi Agent**（创建后目标类型固定）。
+2. 新建应用，选择回答目标：一个 **Assistant** 或一个 **Pi Agent**（创建后目标类型固定）。选择目标时会直接列出其绑定的 MCP 连接与默认身份策略，可在创建阶段一次性确认哪些连接开启 **共用工作区账号（`shared`）** 以及是否启用 **缺少用户令牌时拒绝请求（`requireUserMcpTokens`）**。
 3. 在应用详情页的 **密钥（Keys）** 区域创建密钥：
    - 密钥前缀为 `tp_app_`，仅在创建时显示一次，数据库仅保存 SHA-256 哈希。
    - 每个应用最多保留 **10 个**活跃密钥，可按调用方分别命名并单独撤销。
@@ -94,16 +94,38 @@ for await (const event of stream) {
 }
 ```
 
+当目标绑定了需要用户认证的远程 MCP 时，推荐直接用远程 MCP 地址（`server_url`）匹配并注入当前用户令牌，无需硬编码控制台内部连接 ID：
+
+```ts
+const response = await client.responses.create({
+  model: "default",
+  input: "帮我查询当前用户的待办工单",
+  tools: [
+    {
+      type: "mcp",
+      server_label: "crm",
+      server_url: "https://crm.example.com/mcp",
+      authorization: currentUserMcpToken,
+    },
+  ],
+});
+```
+
 ### 5. MCP 账号身份策略
 
-在应用详情页的 **MCP 账号** 列表中，每条绑定在目标上的 MCP 连接遵循以下身份规则：
+在创建弹窗及应用详情页的 **MCP 账号** 列表中，每条绑定在目标上的 MCP 连接遵循以下身份规则：
 
 | 身份类型 | 行为 |
 | --- | --- |
 | `anonymous`（无需账号） | 免认证的远程 MCP，直接调用 |
-| `user`（默认，需用户令牌） | 带认证的远程 MCP 默认**不会**回退使用工作区凭据；每次请求必须在 `tools` 数组中传入 `type: "mcp"`、`server_label`（连接 ID）以及 `authorization` 或 `headers`（可选 `server_url`，须与连接自身地址一致）。凭据仅在当前回合驻留内存，不落盘、不写日志；未提供时返回 `mcp_token_required` |
-| `shared`（共用工作区账号） | 在控制台显式开启共用开关后（写入 `sharedMcpIds`），所有终端用户共用该连接在工作区的账号 |
-| `refused`（不可用） | 非远程 MCP 或未开启共用的工作区凭据连接，默认失败关闭并拒绝调用 |
+| `user`（默认，需用户令牌） | 带认证的远程 MCP 默认**不会**回退使用工作区凭据。通过 `tools` 数组传入 `type: "mcp"`、`authorization` 或 `headers` 时，支持按 **`server_label`（部署 ID）** 匹配，或按唯一规范化后的 **`server_url`** 匹配（此时可省略 `server_label` 或传入任意显示标签）。若两者同时传入且 `server_label` 命中部署 ID，`server_url` 仍须与该连接地址一致；若多个绑定连接共享同一 URL，返回 `mcp_server_ambiguous` 并列出冲突连接。凭据仅在当前回合驻留内存，不落盘、不写日志 |
+| `shared`（共用工作区账号） | 在创建时或详情页显式开启共用开关后（写入 `sharedMcpIds`），所有终端用户共用该连接在工作区的账号 |
+| `refused`（不可用） | 非远程 MCP 或未开启共用的工作区凭据连接，默认失败关闭并排除在本轮可用工具之外 |
+
+**缺少用户令牌时的行为（`requireUserMcpTokens`）**：
+
+- **默认关闭（按需跳过）**：本轮未提供凭据的 `user` MCP 和未共用的 `refused` MCP 仅在本轮从可用工具列表中排除（不预热、不暴露给模型），普通对话及其他免认证、已共用或已传入凭据的 MCP 仍可正常工作，且绝不会回退到工作区凭据。
+- **开启后（严格校验）**：在发起回合前校验所有 `user` 策略连接，只要缺少任一令牌即返回 `400 mcp_token_required`。
 
 ### 6. 配额与授权成员接管
 
@@ -208,7 +230,7 @@ for await (const event of stream) {
   - 匿名请求默认禁用文件上传，禁止传入 `tools` 自定义凭据。
   - 强制前台流式（`background: false`），访客断开连接即停止该回合。
   - 单条消息输入上限为 8000 字符。
-  - 仅可使用 `anonymous` 或在控制台显式加入 `sharedMcpIds` 的远程 MCP；未共享的 `user` / `refused` 连接会被拒绝。
+  - 仅可使用 `anonymous` 或在控制台显式加入 `sharedMcpIds` 的远程 MCP；默认情况下，未共享的 `user` / `refused` 连接会在匿名访客会话中被跳过。若开启了严格校验（`requireUserMcpTokens`）且仍存在未共享的 `user` 连接，访客请求会被拒绝并返回 `mcp_token_required`。
 - **三层原子限流**：
   - 每日轮次与每分钟请求均按 **单访客 →（可选）IP → 应用总桶** 顺序在单个数据库事务内原子扣减。某个访客触达自身上限时事务回滚，**不会**消耗应用总配额。
   - 同时校验组件并发上限（`widgetMaxConcurrent`）与应用总并发上限（`maxConcurrent`）。
@@ -227,7 +249,9 @@ for await (const event of stream) {
 | `origin_not_allowed` | `403` | 对 `/api/embed/apps/<publicId>/*` 发起了跨源请求（该接口仅允许 iframe 同源调用） |
 | `app_disabled` | `403` | 应用已停用，或原授权成员已失去工作区访问权限（需在控制台重新保存以接管） |
 | `widget_not_found` | `404` | 组件未启用、公开 ID 已重置、允许嵌入的域名列表为空，或授权成员权限失效 |
-| `mcp_token_required` | `400` | 目标绑定的远程 MCP 需要用户认证且未开启共用（服务端需通过 `tools` 传入用户令牌；匿名网页组件无法使用，请关闭该连接或显式开启共用） |
+| `mcp_server_not_found` | `400` | `tools` 中的条目未能匹配该应用已绑定的 MCP 连接（既未命中部署 ID，也未命中规范化后的远程 `server_url`，或同时传入时两者不一致） |
+| `mcp_server_ambiguous` | `400` | 传入的 `server_url` 命中了多个已绑定的远程 MCP 连接；请改用或补充控制台显示的部署 ID（`server_label`）消除歧义 |
+| `mcp_token_required` | `400` | 已开启严格令牌校验（`requireUserMcpTokens`），且存在未开启共用也未传入令牌的 `user` MCP（服务端需在 `tools` 传入用户令牌；匿名网页组件无法使用，请关闭严格校验、移除该连接或显式开启共用） |
 | `unsupported_parameter` | `400` | 请求包含由 Assistant/Agent 托管的参数（如 `instructions`、`temperature`）或组件端传入了多余字段（如 `tools`） |
 | `rate_limited` | `429` | 触发访客、IP 或应用级的 RPM / 每日配额限制（按响应头 `Retry-After` 退避） |
 | `concurrency_limited` | `429` | 活跃回合数已达组件并发上限（Pi Agent 固定不超过 2）或应用总并发上限 |
