@@ -1,17 +1,26 @@
-# Agent 运行时实现：原生 Pi SDK
+# Agent 运行时与执行内核
 
 
 ToolPlane 使用官方 `AgentSession` 的 **Pi SDK 1.5.2**，在 Agent 专属 Docker 沙箱中执行。兼容列表精确为 `1.5.2` 与 `0.87.1`：已应用修订的 `piVersion: "0.87.1"`、会话状态的 `sdkVersion: "0.87.1"` 及该版本捕获的能力包可继续在 1.5.2 上执行，不因这次升级要求新会话或重新授权；不改写历史修订或包 checksum，会话状态在下一次持久化时写回 1.5.2，新修订与新捕获包记录 1.5.2。实时权限、制品完整性、Node 26 与平台/架构检查仍有效。版本错误按入口区分：不支持的修订版本或安装 SDK 不匹配返回 `PI_SDK_VERSION_MISMATCH`，不支持的会话状态版本返回 `PI_SDK_SESSION_MISSING`，包运行时/平台不匹配在制品校验处拒绝，不统一承诺同一错误码。GitHub 插件来源、所有权与恢复流程见[运行时运维](./RUNTIME_OPERATIONS.zh-CN.md)。
 
-OMP、普通 Pi CLI、Claude Code、DSH 和旧 Harness 均已退役，不是可选执行器或恢复降级方案。历史消息、修订和绑定文件保留只读；转换创建需要显式授权的全新 Pi 草稿，不恢复旧会话，也不继承旧凭据或执行授权。
+新建 Agent 时默认使用 Pi SDK，也可以在同一个隔离宿主中选择 ACP 内核。已退役的 OMP、Claude Code 等历史记录仍然只读，新建 Agent 不继承其凭据或执行授权。日常操作见[Agent 工作台与工具](./AGENT_WORKBENCH.zh-CN.md)。
 
-本文对照 ToolPlane `9c6f9d8`（0.39.0）源码整理，描述该代码基线的行为，不代表文档发布已经完成应用部署、数据库迁移或真实运行验收。日常操作与各项限制统一见[Agent 工作台与工具](./AGENT_WORKBENCH.zh-CN.md)。
+## 准备托管 ACP 内核
+
+在运行沙箱的 Linux Docker 主机上，进入与应用版本一致的 ToolPlane 仓库，运行 `bash scripts/build-acp-image.sh`。脚本需要 Node.js、Docker、gVisor、curl、tar、OpenSSL 和网络访问。它下载并校验固定版本的程序，生成会话只读挂载的工具卷。更换版本后重新运行脚本，审阅新修订。只使用原生 Pi 时可以跳过此步骤。
+
+| 内核 | 模型与身份 |
+|---|---|
+| OMP | OpenAI、OpenAI Responses 或 Anthropic 兼容端点 |
+| Claude Code | Anthropic 兼容端点 |
+| Codex | OpenAI Responses 端点 |
+| Antigravity | 在当前沙箱终端执行 `HOME=/workspace/.toolplane/antigravity /opt/toolplane/acp/bin/agy acp --login`，按提示授权个人 Google 账号。平台模型只用于辅助功能。 |
+
+内核在创建时确定，切换内核需要新建 Agent。不同会话有各自的工作卷和登录状态。ACP 的原生工具由对应 CLI 管理，平台只能处理内核发出的权限请求。需要逐工具禁用、强制逐次审批或 Pi 专属扩展时请选择原生 Pi。插件中心会按内核和授权列出缺失能力，添加插件不会授予额外 MCP 权限。
 
 ## 1. 配置不等于执行授权
 
-**Agent** 管理工作区内的配置与资源关系；可编辑**草稿**与不可变的已应用**修订**分离。**Conversation**、Work 准入或本地 A2A context 各自固定修订；同一 Agent 复用一个持久 Docker 沙箱，各会话使用独立工作目录与原生进程状态。
-
-普通创建只使用 Pi（内部标识 `pi-sdk`）。已有 OMP 用户可使用可选的 Pi 迁移导入流程，普通创建不要求本机配置。创建 Agent 或沙箱记录不代表运行时就绪，也不构成执行授权。
+**Agent** 管理工作区内的配置与资源关系。可编辑的**草稿**与已应用的不可变**修订**分离。每个会话固定修订，独占一个 gVisor 沙箱和工作卷。创建 Agent 或沙箱记录本身不授予执行权限。
 
 ### 新建：确认配置后创建即可使用
 
