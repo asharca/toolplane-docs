@@ -25,6 +25,20 @@ http_headers = { Authorization = "Bearer <API_TOKEN>" }
 它实现 MCP `2025-06-18`，并兼容 Streamable HTTP `2025-03-26`；单次请求体
 上限为 256 KiB。
 
+## 在 Alma 中使用
+
+在 Alma 的 MCP 设置中添加远程服务，传输方式选择 Streamable HTTP，填写工作区 URL 和请求头。把 `acme` 换成目标工作区的 slug。
+
+```json
+{
+  "url": "https://toolplane.example/api/v1/workspaces/acme/agents/mcp",
+  "headers": { "Authorization": "Bearer <PERSONAL_API_TOKEN>" }
+}
+```
+
+Alma 0.4.3100 的 Node MCP 客户端可以发现工具。先用 `list_agents` 选择已就绪的 Agent，再用 `send_message_to_agent` 传入 `agentId` 和 `message`。继续对话时带上上次返回的 `conversationId`。请求超时或连接断开后，先在 Work 的消息渠道中确认执行结果，避免重复派发有副作用的任务。
+
+URL 只选择工作区，个人令牌仍代表整个账户。仅在可信设备上配置，避免把令牌放进提示词、共享配置或日志。停止使用时在账户设置中撤销该令牌并删除客户端配置。遇到 401 时检查令牌是否过期或已撤销，遇到 404 时确认账户有权访问该工作区。
 ## 工具
 
 | 工具 | 用途 |
